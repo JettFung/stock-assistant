@@ -168,7 +168,7 @@ async function refreshHoldings(){var codes=Object.keys(DB.holdings);if(!codes.le
 
 function renderHoldings(){
   var el=document.getElementById('page-holdings'),codes=Object.keys(DB.holdings);
-  if(!codes.length){el.innerHTML='<div class="spacer"></div><div class="empty-state"><div class="empty-icon">💼</div><div class="empty-text">暂无持仓<br>点击右上角 + 添加</div></div>';return;}
+  if(!codes.length){lastPieData=null;el.innerHTML='<div class="spacer"></div><div class="empty-state"><div class="empty-icon">💼</div><div class="empty-text">暂无持仓<br>点击右上角 + 添加</div></div>';return;}
   var totalValue=0,totalCost=0,rows='',pieData=[];
   codes.forEach(code=>{
     var h=DB.holdings[code],live=liveData[code],price=live?live.price:0;
@@ -179,7 +179,6 @@ function renderHoldings(){
     var ls=live&&live.changePct>0?'+':'';
     var ps=pnlPct>0?'+':'';
     totalValue+=mv;totalCost+=h.totalCost;pieData.push({name:h.name,value:mv});
-    // Fix #4: add pnlPct (收益率) next to pnl amount
     rows+='<div class="list-row" onclick="openChartModal(\''+code+'\')"><div class="list-row-left"><div class="list-title">'+h.name+' <span class="'+lc+'" style="font-size:11px;font-weight:400">'+(live?ls+live.changePct.toFixed(2)+'%':'')+'</span></div><div class="list-subtitle">'+code+' · '+h.totalQty+'股 · 成本'+fmt(avg)+'</div></div><div class="list-row-right"><div class="list-value '+cls+'">'+(live?fmt(live.price):'--')+'</div><div class="list-detail '+cls+'">'+(pnl>0?'+':'')+fmt(pnl)+' <span style="font-size:11px">'+ps+pnlPct.toFixed(2)+'%</span></div></div></div>';
   });
   var tp=totalValue-totalCost,tpPct=totalCost>0?(tp/totalCost*100):0;
@@ -189,11 +188,22 @@ function renderHoldings(){
     var lr='';DB.logs.slice(0,20).forEach(log=>{var ib=log.action==='buy';lr+='<div class="log-item"><div class="log-top"><span class="log-badge '+(ib?'log-buy':'log-sell')+'">'+(ib?'买入':'卖出')+'</span><strong>'+log.name+'</strong><span class="log-time">'+log.time+'</span></div><div class="log-detail">'+log.code+' · '+log.qty+'股 × ¥'+fmt(log.price)+'</div></div>';});
     logHtml='<div class="section-header">操作记录<span style="font-size:11px;color:var(--accent);cursor:pointer" onclick="clearLogs()">清空</span></div><div class="ios-card">'+lr+'</div>';
   }
-  // Fix #3: only redraw pie if data actually changed
-  var pieChanged=!lastPieData||lastPieData.length!==pieData.length||pieData.some((d,i)=>Math.abs(d.value-lastPieData[i].value)>0.01);
-  el.innerHTML='<div class="spacer"></div><div class="summary-banner"><div class="summary-main"><div class="label">总市值</div><div class="value">¥'+totalValue.toFixed(2)+'</div></div><div class="summary-row"><div class="summary-col"><div class="label">总盈亏</div><div class="value '+tc+'">'+ts+tp.toFixed(2)+'</div></div><div class="summary-col"><div class="label">收益率</div><div class="value '+tc+'">'+ts+tpPct.toFixed(2)+'%</div></div><div class="summary-col"><div class="label">总成本</div><div class="value">¥'+totalCost.toFixed(2)+'</div></div></div></div><div class="ios-card"><div class="pie-wrap"><canvas class="pie-canvas" id="pie-chart"></canvas><div class="pie-legend" id="pie-legend"></div></div></div><div class="ios-card">'+rows+'</div>'+logHtml;
-  if(pieChanged){lastPieData=pieData;lastPieTotal=totalValue;setTimeout(()=>drawPieChart(pieData,totalValue),50);}
-  else{setTimeout(()=>drawPieChart(lastPieData,lastPieTotal),50);}
+  // Check if pie data actually changed (avoid redrawing canvas)
+  var pieChanged=!lastPieData||lastPieData.length!==pieData.length||pieData.some(function(d,i){return Math.abs(d.value-(lastPieData[i]?lastPieData[i].value:0))>0.01;});
+  // Update summary + list without touching pie if it exists and hasn't changed
+  var summaryHtml='<div class="spacer"></div><div class="summary-banner"><div class="summary-main"><div class="label">总市值</div><div class="value">¥'+totalValue.toFixed(2)+'</div></div><div class="summary-row"><div class="summary-col"><div class="label">总盈亏</div><div class="value '+tc+'">'+ts+tp.toFixed(2)+'</div></div><div class="summary-col"><div class="label">收益率</div><div class="value '+tc+'">'+ts+tpPct.toFixed(2)+'%</div></div><div class="summary-col"><div class="label">总成本</div><div class="value">¥'+totalCost.toFixed(2)+'</div></div></div></div>';
+  var existingPie=document.getElementById('holdings-pie-section');
+  if(!pieChanged&&existingPie){
+    // Only update summary, list, and logs — leave pie DOM untouched
+    var sumEl=document.getElementById('holdings-summary');if(sumEl)sumEl.innerHTML=summaryHtml;
+    var listEl=document.getElementById('holdings-list');if(listEl)listEl.innerHTML=rows;
+    var logEl=document.getElementById('holdings-logs');if(logEl)logEl.innerHTML=logHtml;
+  } else {
+    // Full rebuild (first render or pie data changed)
+    el.innerHTML='<div id="holdings-summary">'+summaryHtml+'</div><div class="ios-card" id="holdings-pie-section"><div class="pie-wrap"><canvas class="pie-canvas" id="pie-chart" width="120" height="120"></canvas><div class="pie-legend" id="pie-legend"></div></div></div><div class="ios-card" id="holdings-list">'+rows+'</div><div id="holdings-logs">'+logHtml+'</div>';
+    lastPieData=pieData;lastPieTotal=totalValue;
+    setTimeout(function(){drawPieChart(pieData,totalValue);},50);
+  }
 }
 function clearLogs(){if(confirm('确定清空？')){DB.logs=[];save();renderHoldings();toast('已清空');}}
 
@@ -204,10 +214,10 @@ function drawPieChart(data,total){
   var ctx=canvas.getContext('2d'),dpr=window.devicePixelRatio||1;
   canvas.width=120*dpr;canvas.height=120*dpr;ctx.scale(dpr,dpr);
   var cx=60,cy=60,r=50,start=-Math.PI/2;
-  data.forEach((d,i)=>{var pct=d.value/total,angle=pct*Math.PI*2;ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,r,start,start+angle);ctx.closePath();ctx.fillStyle=PIE_COLORS[i%PIE_COLORS.length];ctx.fill();start+=angle;});
+  data.forEach(function(d,i){var pct=d.value/total,angle=pct*Math.PI*2;ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,r,start,start+angle);ctx.closePath();ctx.fillStyle=PIE_COLORS[i%PIE_COLORS.length];ctx.fill();start+=angle;});
   ctx.beginPath();ctx.arc(cx,cy,28,0,Math.PI*2);ctx.fillStyle=document.body.getAttribute('data-theme')!=='light'?'#1c1c1e':'#fff';ctx.fill();
   var leg=document.getElementById('pie-legend');if(!leg)return;
-  leg.innerHTML=data.map((d,i)=>'<div><span class="pie-dot" style="background:'+PIE_COLORS[i%PIE_COLORS.length]+'"></span>'+d.name+' '+(total>0?(d.value/total*100).toFixed(1):'0')+'%</div>').join('');
+  leg.innerHTML=data.map(function(d,i){return '<div><span class="pie-dot" style="background:'+PIE_COLORS[i%PIE_COLORS.length]+'"></span>'+d.name+' '+(total>0?(d.value/total*100).toFixed(1):'0')+'%</div>';}).join('');
 }
 
 // ===== ADD / TRADE MODAL =====
