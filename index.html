@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="股票助手">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<title>股票助手</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{
+  --safe-top:env(safe-area-inset-top,0px);
+  --safe-bottom:env(safe-area-inset-bottom,0px);
+  color-scheme:light dark;
+}
+:root,[data-theme="dark"]{
+  --bg:#000;--bg2:#1c1c1e;--card:#1c1c1e;--card2:#2c2c2e;
+  --separator:rgba(255,255,255,.08);--text:#fff;
+  --text2:rgba(255,255,255,.55);--text3:rgba(255,255,255,.3);
+  --red:#ff453a;--green:#30d158;--accent:#0a84ff;
+  --fill:rgba(255,255,255,.05);--fill2:rgba(255,255,255,.08);
+  --overlay:rgba(0,0,0,.5);--sheet:#1c1c1e;
+  --tabbar:#1c1c1e;--tabbar-border:rgba(255,255,255,.08);
+  --input-bg:rgba(255,255,255,.08);--shadow:none;
+}
+[data-theme="light"]{
+  --bg:#f2f2f7;--bg2:#fff;--card:#fff;--card2:#f2f2f7;
+  --separator:rgba(60,60,67,.12);--text:#000;
+  --text2:rgba(60,60,67,.6);--text3:rgba(60,60,67,.3);
+  --red:#ff3b30;--green:#34c759;--accent:#007aff;
+  --fill:rgba(120,120,128,.08);--fill2:rgba(120,120,128,.12);
+  --overlay:rgba(0,0,0,.4);--sheet:#fff;
+  --tabbar:#f8f8f8;--tabbar-border:rgba(60,60,67,.12);
+  --input-bg:rgba(120,120,128,.08);--shadow:0 1px 3px rgba(0,0,0,.08);
+}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",sans-serif;
+  background:var(--bg);color:var(--text);font-size:15px;
+  -webkit-font-smoothing:antialiased;
+  padding-top:calc(var(--safe-top) + 52px);
+  padding-bottom:calc(56px + var(--safe-bottom));
+  overflow-x:hidden;min-height:100vh;
+  /* prevent iOS bounce showing white bg */
+  overscroll-behavior-y:none;
+}
+</style>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-theme="dark">
+
+<div class="navbar"><div class="navbar-inner">
+  <div class="navbar-title" id="nav-title">行情</div>
+  <button class="navbar-btn" id="nav-action"></button>
+</div></div>
+
+<div id="page-market" class="page active"></div>
+<div id="page-holdings" class="page"></div>
+<div id="page-settings" class="page"></div>
+
+<div class="tabbar"><div class="tabbar-inner">
+  <div class="tab-item active" onclick="switchTab('market')">
+    <svg viewBox="0 0 24 24"><path d="M3 13h2v8H3zm4-4h2v12H7zm4-4h2v16h-2zm4 8h2v8h-2zm4-6h2v14h-2z"/></svg><span>行情</span>
+  </div>
+  <div class="tab-item" onclick="switchTab('holdings')">
+    <svg viewBox="0 0 24 24"><path d="M20 6h-4V4c0-1.1-.9-2-2-2h-4c-1.1 0-2 .9-2 2v2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zM10 4h4v2h-4V4zm10 16H4V8h16v12z"/></svg><span>持仓</span>
+  </div>
+  <div class="tab-item" onclick="switchTab('settings')">
+    <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1115.6 12 3.6 3.6 0 0112 15.6z"/></svg><span>设置</span>
+  </div>
+</div></div>
+
+<div id="modal-root"></div>
+<div class="toast" id="toast"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+<script src="app.js"></script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(function(){});</script>
+</body>
+</html>
