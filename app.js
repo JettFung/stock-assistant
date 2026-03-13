@@ -3,7 +3,7 @@
   if(window.visualViewport){
     window.visualViewport.addEventListener('resize',function(){
       var focused=document.activeElement;
-      if(focused&&focused.tagName==='INPUT'){
+      if(focused&&(focused.tagName==='INPUT'||focused.tagName==='TEXTAREA')){
         setTimeout(function(){focused.scrollIntoView({behavior:'smooth',block:'center'});},150);
       }
     });
@@ -12,7 +12,7 @@
     window.addEventListener('resize',function(){
       if(window.innerHeight<orig*0.75){
         var focused=document.activeElement;
-        if(focused&&focused.tagName==='INPUT'){
+        if(focused&&(focused.tagName==='INPUT'||focused.tagName==='TEXTAREA')){
           setTimeout(function(){focused.scrollIntoView({behavior:'smooth',block:'center'});},100);
         }
       }
@@ -26,23 +26,23 @@ let firebaseReady=false,firebaseAuth=null,firebaseDB=null,currentUser=null;
 function initFirebase(){try{if(typeof firebase==='undefined')return;if(firebaseConfig.apiKey.includes('Dummy'))return;firebase.initializeApp(firebaseConfig);firebaseAuth=firebase.auth();firebaseDB=firebase.database();firebaseReady=true;firebaseAuth.onAuthStateChanged(u=>{currentUser=u;if(document.getElementById('page-settings').classList.contains('active'))renderSettingsPage();if(u)syncFromCloud();});}catch(e){}}
 
 // ===== DATA =====
-let DB={holdings:{},logs:[],watchlist:[],settings:{refreshInterval:10,theme:'dark'}};
+let DB={holdings:{},logs:[],watchlist:[],settings:{refreshInterval:10,theme:'dark',aiApiKey:'',aiModel:'deepseek-chat'}};
 let liveData={},refreshTimer=null,currentChartCode='';
+let lastSearchValue=''; // persist search input
+let lastPieData=null,lastPieTotal=0; // avoid pie flicker
 const P=3;
 
 function fmt(v){return v.toFixed(P)}
 function save(){localStorage.setItem('stock_db',JSON.stringify(DB));if(currentUser&&firebaseReady)syncToCloud();}
-function load(){try{var d=localStorage.getItem('stock_db');if(d)DB=JSON.parse(d);}catch(e){}if(!DB.settings)DB.settings={refreshInterval:10,theme:'dark'};if(!DB.watchlist)DB.watchlist=[];}
+function load(){try{var d=localStorage.getItem('stock_db');if(d)DB=JSON.parse(d);}catch(e){}if(!DB.settings)DB.settings={refreshInterval:10,theme:'dark'};if(!DB.watchlist)DB.watchlist=[];if(!DB.settings.aiApiKey)DB.settings.aiApiKey='';if(!DB.settings.aiModel)DB.settings.aiModel='deepseek-chat';}
 load();
 
 // ===== THEME =====
 function applyTheme(t){
   document.body.setAttribute('data-theme',t||'dark');
   DB.settings.theme=t;
-  // Update meta theme-color for iOS/Android browser chrome
   var meta=document.querySelector('meta[name="theme-color"]');
   if(meta) meta.content=t==='light'?'#f2f2f7':'#000000';
-  // Update status bar style for iOS standalone
   var sbMeta=document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
   if(sbMeta) sbMeta.content=t==='light'?'default':'black-translucent';
 }
@@ -62,7 +62,7 @@ function switchTab(name){
   document.querySelectorAll('.tab-item')[TABS.indexOf(name)].classList.add('active');
   document.getElementById('nav-title').textContent=TAB_TITLES[name];
   var btn=document.getElementById('nav-action');
-  if(name==='holdings') btn.innerHTML='<span style="font-size:20px" onclick="showAddModal()">+</span>';
+  if(name==='holdings') btn.innerHTML='<span style="display:inline-flex;align-items:center;gap:10px"><span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--fill2);color:var(--text);font-size:16px;cursor:pointer" onclick="openAiModal()">🤖</span><span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--accent);color:#fff;font-size:20px;font-weight:500;line-height:1;cursor:pointer" onclick="showAddModal()">+</span></span>';
   else btn.innerHTML='';
   if(name==='holdings'){refreshHoldings().then(()=>renderHoldings());}
   if(name==='settings')renderSettingsPage();
@@ -108,8 +108,9 @@ function initPullRefresh(){
 }
 
 // ===== MARKET PAGE =====
-const INDICES=['sh000001','sz399001','sz399006','hk00700'];
-const INDEX_NAMES={'sh000001':'上证指数','sz399001':'深证成指','sz399006':'创业板指','hk00700':'腾讯控股'};
+// Fix #2: updated indices - 恒生科技 + 创业板指
+const INDICES=['sh000001','sz399001','sz399006','hkHSTECH'];
+const INDEX_NAMES={'sh000001':'上证指数','sz399001':'深证成指','sz399006':'创业板指','hkHSTECH':'恒生科技'};
 
 async function refreshMarket(){
   try{var allCodes=INDICES.concat(DB.watchlist||[]);var data=await fetchQuote(allCodes);Object.assign(liveData,data);renderMarketPage();}catch(e){}
@@ -130,13 +131,19 @@ function renderMarketPage(){
     var bc=code.startsWith('sh')?'mkt-sh':code.startsWith('sz')?'mkt-sz':'mkt-hk';
     wRows+='<div class="list-row" onclick="openChartModal(\''+code+'\')"><div class="list-row-left"><div class="list-title">'+d.name+'<span class="mkt-badge '+bc+'">'+mkt+'</span></div><div class="list-subtitle">'+code+'</div></div><div class="list-row-right"><div class="list-value '+cls+'">'+fmt(d.price)+'</div><div class="list-detail '+cls+'">'+sign+d.changePct.toFixed(2)+'%</div></div></div>';
   });
-  el.innerHTML='<div class="section-header">大盘指数<span style="font-size:11px;color:var(--text3)">'+new Date().toLocaleTimeString()+'</span></div><div class="index-grid">'+cards+'</div><div class="section-header">股票查询</div><div class="search-bar"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg><input type="text" id="search-input" placeholder="输入股票代码 如 600519" oninput="onSearchInput(this.value)"></div><div id="search-results"></div>'+(wRows?'<div class="section-header">自选股<span style="font-size:11px;color:var(--text3)">'+DB.watchlist.length+'只</span></div><div class="ios-card">'+wRows+'</div>':'');
+  // Fix #1: preserve search input value across re-renders
+  var searchVal=lastSearchValue;
+  var searchResultsHtml=document.getElementById('search-results')?document.getElementById('search-results').innerHTML:'';
+  el.innerHTML='<div class="section-header">大盘指数<span style="font-size:11px;color:var(--text3)">'+new Date().toLocaleTimeString()+'</span></div><div class="index-grid">'+cards+'</div><div class="section-header">股票查询</div><div class="search-bar"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg><input type="text" id="search-input" placeholder="输入股票代码 如 600519" value="'+searchVal+'" oninput="onSearchInput(this.value)"><span id="search-clear" style="display:'+(searchVal?'block':'none')+';color:var(--text3);font-size:18px;padding:0 4px;cursor:pointer" onclick="clearSearch()">✕</span></div><div id="search-results">'+searchResultsHtml+'</div>'+(wRows?'<div class="section-header">自选股<span style="font-size:11px;color:var(--text3)">'+DB.watchlist.length+'只</span></div><div class="ios-card">'+wRows+'</div>':'');
 }
 
 // ===== SEARCH =====
 let searchTimeout=null;
 function onSearchInput(val){
+  lastSearchValue=val; // persist
   clearTimeout(searchTimeout);var el=document.getElementById('search-results');
+  var clrBtn=document.getElementById('search-clear');
+  if(clrBtn)clrBtn.style.display=val.trim()?'block':'none';
   if(!val.trim()){el.innerHTML='';return;}
   searchTimeout=setTimeout(async()=>{
     var code=normalizeCode(val),data=await fetchQuote([code]);
@@ -152,6 +159,7 @@ function onSearchInput(val){
     }
   },400);
 }
+function clearSearch(){lastSearchValue='';var inp=document.getElementById('search-input');if(inp)inp.value='';var el=document.getElementById('search-results');if(el)el.innerHTML='';var clr=document.getElementById('search-clear');if(clr)clr.style.display='none';}
 function addWatch(code,name){if(!DB.watchlist)DB.watchlist=[];if(DB.watchlist.indexOf(code)<0){DB.watchlist.push(code);save();toast(name+' 已添加自选');renderMarketPage();}}
 function removeWatch(code){DB.watchlist=(DB.watchlist||[]).filter(c=>c!==code);save();toast('已移除自选');renderMarketPage();}
 
@@ -169,8 +177,10 @@ function renderHoldings(){
     var cls=pnl>0?'up':pnl<0?'down':'flat';
     var lc=live?(live.changePct>0?'up':live.changePct<0?'down':'flat'):'flat';
     var ls=live&&live.changePct>0?'+':'';
+    var ps=pnlPct>0?'+':'';
     totalValue+=mv;totalCost+=h.totalCost;pieData.push({name:h.name,value:mv});
-    rows+='<div class="list-row" onclick="openChartModal(\''+code+'\')"><div class="list-row-left"><div class="list-title">'+h.name+' <span class="'+lc+'" style="font-size:11px;font-weight:400">'+(live?ls+live.changePct.toFixed(2)+'%':'')+'</span></div><div class="list-subtitle">'+code+' · '+h.totalQty+'股 · 成本'+fmt(avg)+'</div></div><div class="list-row-right"><div class="list-value '+cls+'">'+(live?fmt(live.price):'--')+'</div><div class="list-detail '+cls+'">'+(pnl>0?'+':'')+fmt(pnl)+'</div></div></div>';
+    // Fix #4: add pnlPct (收益率) next to pnl amount
+    rows+='<div class="list-row" onclick="openChartModal(\''+code+'\')"><div class="list-row-left"><div class="list-title">'+h.name+' <span class="'+lc+'" style="font-size:11px;font-weight:400">'+(live?ls+live.changePct.toFixed(2)+'%':'')+'</span></div><div class="list-subtitle">'+code+' · '+h.totalQty+'股 · 成本'+fmt(avg)+'</div></div><div class="list-row-right"><div class="list-value '+cls+'">'+(live?fmt(live.price):'--')+'</div><div class="list-detail '+cls+'">'+(pnl>0?'+':'')+fmt(pnl)+' <span style="font-size:11px">'+ps+pnlPct.toFixed(2)+'%</span></div></div></div>';
   });
   var tp=totalValue-totalCost,tpPct=totalCost>0?(tp/totalCost*100):0;
   var tc=tp>0?'up':tp<0?'down':'flat',ts=tp>0?'+':'';
@@ -179,8 +189,11 @@ function renderHoldings(){
     var lr='';DB.logs.slice(0,20).forEach(log=>{var ib=log.action==='buy';lr+='<div class="log-item"><div class="log-top"><span class="log-badge '+(ib?'log-buy':'log-sell')+'">'+(ib?'买入':'卖出')+'</span><strong>'+log.name+'</strong><span class="log-time">'+log.time+'</span></div><div class="log-detail">'+log.code+' · '+log.qty+'股 × ¥'+fmt(log.price)+'</div></div>';});
     logHtml='<div class="section-header">操作记录<span style="font-size:11px;color:var(--accent);cursor:pointer" onclick="clearLogs()">清空</span></div><div class="ios-card">'+lr+'</div>';
   }
+  // Fix #3: only redraw pie if data actually changed
+  var pieChanged=!lastPieData||lastPieData.length!==pieData.length||pieData.some((d,i)=>Math.abs(d.value-lastPieData[i].value)>0.01);
   el.innerHTML='<div class="spacer"></div><div class="summary-banner"><div class="summary-main"><div class="label">总市值</div><div class="value">¥'+totalValue.toFixed(2)+'</div></div><div class="summary-row"><div class="summary-col"><div class="label">总盈亏</div><div class="value '+tc+'">'+ts+tp.toFixed(2)+'</div></div><div class="summary-col"><div class="label">收益率</div><div class="value '+tc+'">'+ts+tpPct.toFixed(2)+'%</div></div><div class="summary-col"><div class="label">总成本</div><div class="value">¥'+totalCost.toFixed(2)+'</div></div></div></div><div class="ios-card"><div class="pie-wrap"><canvas class="pie-canvas" id="pie-chart"></canvas><div class="pie-legend" id="pie-legend"></div></div></div><div class="ios-card">'+rows+'</div>'+logHtml;
-  setTimeout(()=>drawPieChart(pieData,totalValue),50);
+  if(pieChanged){lastPieData=pieData;lastPieTotal=totalValue;setTimeout(()=>drawPieChart(pieData,totalValue),50);}
+  else{setTimeout(()=>drawPieChart(lastPieData,lastPieTotal),50);}
 }
 function clearLogs(){if(confirm('确定清空？')){DB.logs=[];save();renderHoldings();toast('已清空');}}
 
@@ -312,20 +325,23 @@ function renderSettingsPage(){
     syncHtml='<div class="sync-card"><div class="sync-avatar">☁️</div><div style="font-size:13px;color:var(--text2);margin-bottom:10px">登录 Google 同步数据</div><button class="btn-ios btn-accent" style="max-width:240px;margin:0 auto" onclick="googleSignIn()">登录 Google</button></div>';
   }
   el.innerHTML='<div class="spacer"></div>'+syncHtml+
+    '<div class="section-header">AI 智能推荐</div><div class="ios-card"><div class="settings-row"><span class="settings-label">API Key</span><input class="form-input" style="width:55%;font-size:13px" type="password" placeholder="DeepSeek API Key" value="'+(DB.settings.aiApiKey||'')+'" onchange="saveAiKey(this.value)"></div><div class="settings-row"><span class="settings-label">模型</span><select class="form-input" style="width:55%;font-size:13px" onchange="saveAiModel(this.value)"><option value="deepseek-chat"'+(DB.settings.aiModel==='deepseek-chat'?' selected':'')+'>DeepSeek Chat</option><option value="deepseek-reasoner"'+(DB.settings.aiModel==='deepseek-reasoner'?' selected':'')+'>DeepSeek R1</option></select></div><div style="padding:10px 16px;font-size:11px;color:var(--text2);line-height:1.6">在 <a href="https://platform.deepseek.com" target="_blank" style="color:var(--accent)">platform.deepseek.com</a> 注册获取 API Key（新用户有免费额度）</div></div>'+
     '<div class="section-header">偏好设置</div><div class="ios-card"><div class="settings-row"><span class="settings-label">外观</span><button class="btn-ios btn-secondary btn-sm" onclick="toggleTheme()">'+(theme==='dark'?'🌙 深色':'☀️ 浅色')+'</button></div><div class="settings-row"><span class="settings-label">刷新间隔</span><div style="display:flex;align-items:center;gap:4px"><input class="settings-input" type="number" id="refresh-interval" value="'+(DB.settings.refreshInterval||10)+'" min="5" max="60" onchange="setRefreshInterval(this.value)"><span style="color:var(--text2);font-size:13px">秒</span></div></div></div>'+
     '<div class="section-header">数据</div><div class="ios-card"><div class="settings-row" onclick="manualExport()" style="cursor:pointer"><span class="settings-label">📤 导出</span><span style="color:var(--text3)">›</span></div><div class="settings-row" onclick="manualImport()" style="cursor:pointer"><span class="settings-label">📥 导入</span><span style="color:var(--text3)">›</span></div></div>'+
-    '<div style="text-align:center;padding:16px;font-size:11px;color:var(--text3)">股票助手 v1.0 · 数据来源：腾讯财经<br>仅供参考，不构成投资建议</div>';
+    '<div style="text-align:center;padding:16px;font-size:11px;color:var(--text3)">股票助手 v1.1 · 数据来源：腾讯财经<br>仅供参考，不构成投资建议</div>';
 }
+function saveAiKey(v){DB.settings.aiApiKey=v.trim();save();toast('已保存');}
+function saveAiModel(v){DB.settings.aiModel=v;save();}
 
 // ===== FIREBASE SYNC =====
-function googleSignIn(){if(!firebaseReady){toast('请先配置 Firebase');return;}var p=new firebase.auth.GoogleAuthProvider();firebaseAuth.signInWithPopup(p).then(()=>{toast('登录成功');syncToCloud();}).catch(e=>{toast('登录失败');});}
+function googleSignIn(){if(!firebaseReady){toast('请先配置 Firebase');return;}var p=new firebase.auth.GoogleAuthProvider();firebaseAuth.signInWithPopup(p).then(()=>{toast('登录成功');syncToCloud();}).catch(()=>{toast('登录失败');});}
 function googleSignOut(){if(!firebaseReady)return;firebaseAuth.signOut().then(()=>{currentUser=null;toast('已退出');renderSettingsPage();});}
-function syncToCloud(){if(!currentUser||!firebaseReady)return;firebaseDB.ref('users/'+currentUser.uid+'/data').set(DB).catch(e=>{});}
+function syncToCloud(){if(!currentUser||!firebaseReady)return;firebaseDB.ref('users/'+currentUser.uid+'/data').set(DB).catch(()=>{});}
 function syncFromCloud(){if(!currentUser||!firebaseReady)return;firebaseDB.ref('users/'+currentUser.uid+'/data').once('value').then(s=>{var d=s.val();if(d&&d.holdings){DB=d;if(!DB.settings)DB.settings={refreshInterval:10,theme:'dark'};if(!DB.watchlist)DB.watchlist=[];localStorage.setItem('stock_db',JSON.stringify(DB));applyTheme(DB.settings.theme);toast('已同步');refreshAll();}else toast('云端暂无数据');}).catch(()=>toast('同步失败'));}
 
 // ===== EXPORT / IMPORT =====
 function manualExport(){var d=JSON.stringify(DB,null,2),b=new Blob([d],{type:'application/json'}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download='stock_'+new Date().toISOString().slice(0,10)+'.json';a.click();URL.revokeObjectURL(u);toast('已导出');}
-function manualImport(){var i=document.createElement('input');i.type='file';i.accept='.json';i.onchange=e=>{var f=e.target.files[0];if(!f)return;var r=new FileReader();r.onload=ev=>{try{var d=JSON.parse(ev.target.result);if(d.holdings){DB=d;if(!DB.watchlist)DB.watchlist=[];save();toast('已导入');refreshAll();}else toast('无效文件');}catch(e){toast('解析失败');}};r.readAsText(f);};i.click();}
+function manualImport(){var i=document.createElement('input');i.type='file';i.accept='.json';i.onchange=e=>{var f=e.target.files[0];if(!f)return;var r=new FileReader();r.onload=ev=>{try{var d=JSON.parse(ev.target.result);if(d.holdings){DB=d;if(!DB.watchlist)DB.watchlist=[];save();toast('已导入');refreshAll();}else toast('无效文件');}catch(ex){toast('解析失败');}};r.readAsText(f);};i.click();}
 
 // ===== REFRESH =====
 function setRefreshInterval(v){DB.settings.refreshInterval=parseInt(v)||10;save();startAutoRefresh();}
@@ -334,6 +350,53 @@ async function refreshAll(){
   await refreshMarket();
   await refreshHoldings();
   if(document.getElementById('page-holdings').classList.contains('active'))renderHoldings();
+}
+
+// ===== AI RECOMMENDATION =====
+let aiLoading=false;
+function openAiModal(){
+  if(!DB.settings.aiApiKey){toast('请先在设置中配置 AI API Key');return;}
+  var root=document.getElementById('modal-root');
+  root.innerHTML='<div class="sheet-overlay show" id="ai-sheet" onclick="if(event.target===this)closeAiModal()"><div class="sheet"><div class="sheet-handle"></div><div class="sheet-header"><div class="sheet-title">🤖 AI 智能推荐</div><button class="sheet-close" onclick="closeAiModal()">关闭</button></div><div class="sheet-body"><div id="ai-content" style="padding:8px 0"><div style="text-align:center;padding:30px;color:var(--text2)"><div style="font-size:28px;margin-bottom:10px">🔄</div>正在分析持仓与行情数据...</div></div></div></div></div>';
+  requestAiAdvice();
+}
+function closeAiModal(){var s=document.getElementById('ai-sheet');if(s)s.remove();}
+
+async function requestAiAdvice(){
+  if(aiLoading)return;aiLoading=true;
+  // Build context from holdings + market data
+  var holdingsInfo=[];
+  Object.keys(DB.holdings).forEach(code=>{
+    var h=DB.holdings[code],live=liveData[code];
+    if(!h||!h.totalQty)return;
+    var price=live?live.price:0,avg=h.totalQty>0?(h.totalCost/h.totalQty):0;
+    var pnl=price*h.totalQty-h.totalCost,pnlPct=h.totalCost>0?(pnl/h.totalCost*100):0;
+    holdingsInfo.push(h.name+'('+code+') '+h.totalQty+'股, 成本价'+avg.toFixed(3)+', 现价'+price.toFixed(3)+', 盈亏'+pnl.toFixed(2)+'('+pnlPct.toFixed(2)+'%)'+(live?', 今日涨幅'+live.changePct.toFixed(2)+'%':''));
+  });
+  var indexInfo=[];
+  INDICES.forEach(code=>{var d=liveData[code];if(d)indexInfo.push((INDEX_NAMES[code]||d.name)+' '+d.price.toFixed(2)+' '+d.changePct.toFixed(2)+'%');});
+  var prompt='你是一位专业的量化金融分析师。请根据以下实时数据给出投资建议。\n\n';
+  prompt+='【大盘行情】\n'+indexInfo.join('\n')+'\n\n';
+  if(holdingsInfo.length){prompt+='【当前持仓】\n'+holdingsInfo.join('\n')+'\n\n';}else{prompt+='【当前持仓】无\n\n';}
+  prompt+='请给出：\n1. 大盘趋势简评（2-3句）\n2. 持仓操作建议（每只股票：持有/加仓/减仓/清仓，附理由）\n3. 推荐1-2只潜力股（附风险提示）\n\n请保持专业冷静，用中文回答，格式清晰。';
+
+  try{
+    var resp=await fetch('https://api.deepseek.com/chat/completions',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+DB.settings.aiApiKey},
+      body:JSON.stringify({model:DB.settings.aiModel||'deepseek-chat',messages:[{role:'system',content:'你是一位顶级量化金融分析师和资深股票操盘手，擅长A股和港股分析。回答简洁专业，使用中文。'},{role:'user',content:prompt}],max_tokens:1500,temperature:0.7})
+    });
+    if(!resp.ok){var err=await resp.text();throw new Error(err);}
+    var json=await resp.json();
+    var text=json.choices&&json.choices[0]&&json.choices[0].message?json.choices[0].message.content:'无法获取建议';
+    var html=text.replace(/\n/g,'<br>').replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>');
+    var el=document.getElementById('ai-content');
+    if(el)el.innerHTML='<div style="font-size:14px;line-height:1.8;color:var(--text);padding:4px 0">'+html+'</div><div style="text-align:center;margin-top:16px"><button class="btn-ios btn-secondary btn-sm" onclick="requestAiAdvice()">🔄 重新分析</button></div><div style="font-size:11px;color:var(--text3);text-align:center;margin-top:10px">AI 建议仅供参考，不构成投资建议</div>';
+  }catch(e){
+    var el=document.getElementById('ai-content');
+    if(el)el.innerHTML='<div style="text-align:center;padding:20px;color:var(--red)"><div style="font-size:14px;margin-bottom:8px">分析失败</div><div style="font-size:12px;color:var(--text2)">'+e.message+'</div><div style="margin-top:12px"><button class="btn-ios btn-secondary btn-sm" onclick="requestAiAdvice()">重试</button></div></div>';
+  }
+  aiLoading=false;
 }
 
 // ===== INIT =====
