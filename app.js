@@ -337,7 +337,7 @@ function renderSettingsPage(){
   el.innerHTML='<div class="spacer"></div>'+syncHtml+
     '<div class="section-header">AI 智能推荐</div><div class="ios-card"><div class="settings-row"><span class="settings-label">API Key</span><input class="form-input" style="width:55%;font-size:13px" type="password" placeholder="DeepSeek API Key" value="'+(DB.settings.aiApiKey||'')+'" onchange="saveAiKey(this.value)"></div><div class="settings-row"><span class="settings-label">模型</span><select class="form-input" style="width:55%;font-size:13px" onchange="saveAiModel(this.value)"><option value="deepseek-chat"'+(DB.settings.aiModel==='deepseek-chat'?' selected':'')+'>DeepSeek Chat</option><option value="deepseek-reasoner"'+(DB.settings.aiModel==='deepseek-reasoner'?' selected':'')+'>DeepSeek R1</option></select></div><div style="padding:10px 16px;font-size:11px;color:var(--text2);line-height:1.6">在 <a href="https://platform.deepseek.com" target="_blank" style="color:var(--accent)">platform.deepseek.com</a> 注册获取 API Key（新用户有免费额度）</div></div>'+
     '<div class="section-header">偏好设置</div><div class="ios-card"><div class="settings-row"><span class="settings-label">外观</span><button class="btn-ios btn-secondary btn-sm" onclick="toggleTheme()">'+(theme==='dark'?'🌙 深色':'☀️ 浅色')+'</button></div><div class="settings-row"><span class="settings-label">刷新间隔</span><div style="display:flex;align-items:center;gap:4px"><input class="settings-input" type="number" id="refresh-interval" value="'+(DB.settings.refreshInterval||10)+'" min="5" max="60" onchange="setRefreshInterval(this.value)"><span style="color:var(--text2);font-size:13px">秒</span></div></div></div>'+
-    '<div class="section-header">数据</div><div class="ios-card"><div class="settings-row" onclick="manualExport()" style="cursor:pointer"><span class="settings-label">📤 导出</span><span style="color:var(--text3)">›</span></div><div class="settings-row" onclick="manualImport()" style="cursor:pointer"><span class="settings-label">📥 导入</span><span style="color:var(--text3)">›</span></div></div>'+
+    '<div class="section-header">数据</div><div class="ios-card"><div class="settings-row" onclick="manualExport()" style="cursor:pointer"><span class="settings-label">📤 导出</span><span style="color:var(--text3)">›</span></div><div class="settings-row" onclick="manualImport()" style="cursor:pointer"><span class="settings-label">📥 文件导入</span><span style="color:var(--text3)">›</span></div><div class="settings-row" onclick="pasteImport()" style="cursor:pointer"><span class="settings-label">📋 粘贴导入</span><span style="color:var(--text3)">›</span></div></div>'+
     '<div style="text-align:center;padding:16px;font-size:11px;color:var(--text3)">股票助手 v1.1 · 数据来源：腾讯财经<br>仅供参考，不构成投资建议</div>';
 }
 function saveAiKey(v){DB.settings.aiApiKey=v.trim();save();toast('已保存');}
@@ -351,7 +351,21 @@ function syncFromCloud(){if(!currentUser||!firebaseReady)return;firebaseDB.ref('
 
 // ===== EXPORT / IMPORT =====
 function manualExport(){var d=JSON.stringify(DB,null,2),b=new Blob([d],{type:'application/json'}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download='stock_'+new Date().toISOString().slice(0,10)+'.json';a.click();URL.revokeObjectURL(u);toast('已导出');}
-function manualImport(){var i=document.createElement('input');i.type='file';i.accept='.json';i.onchange=e=>{var f=e.target.files[0];if(!f)return;var r=new FileReader();r.onload=ev=>{try{var d=JSON.parse(ev.target.result);if(d.holdings){DB=d;if(!DB.watchlist)DB.watchlist=[];save();toast('已导入');refreshAll();}else toast('无效文件');}catch(ex){toast('解析失败');}};r.readAsText(f);};i.click();}
+function manualImport(){
+  var root=document.getElementById('modal-root');
+  root.innerHTML='<div class="sheet-overlay show" id="import-sheet" onclick="if(event.target===this)this.remove()"><div class="sheet"><div class="sheet-handle"></div><div class="sheet-header"><div class="sheet-title">导入数据</div><button class="sheet-close" onclick="document.getElementById(\'import-sheet\').remove()">关闭</button></div><div class="sheet-body"><div style="text-align:center;padding:16px 0"><input type="file" id="import-file-input" accept=".json,application/json" style="display:none" onchange="handleFileImport(this)"><button class="btn-ios btn-accent" onclick="document.getElementById(\'import-file-input\').click()" style="margin-bottom:12px">选择 JSON 文件</button><div style="font-size:12px;color:var(--text2);margin-top:8px">如果文件选择器无法打开，请使用粘贴导入</div></div></div></div></div>';
+}
+function handleFileImport(input){
+  var f=input.files&&input.files[0];if(!f)return;
+  var r=new FileReader();r.onload=function(ev){applyImportData(ev.target.result);};r.readAsText(f);
+}
+function pasteImport(){
+  var root=document.getElementById('modal-root');
+  root.innerHTML='<div class="sheet-overlay show" id="paste-sheet" onclick="if(event.target===this)this.remove()"><div class="sheet"><div class="sheet-handle"></div><div class="sheet-header"><div class="sheet-title">粘贴导入</div><button class="sheet-close" onclick="document.getElementById(\'paste-sheet\').remove()">关闭</button></div><div class="sheet-body"><div style="font-size:13px;color:var(--text2);margin-bottom:8px">将导出的 JSON 数据粘贴到下方：</div><textarea id="paste-area" class="form-input" style="height:160px;font-size:13px;font-family:monospace;resize:none" placeholder="粘贴 JSON 数据..."></textarea><button class="btn-ios btn-accent" style="margin-top:12px" onclick="applyImportData(document.getElementById(\'paste-area\').value)">确认导入</button></div></div></div>';
+}
+function applyImportData(text){
+  try{var d=JSON.parse(text);if(d.holdings){DB=d;if(!DB.watchlist)DB.watchlist=[];if(!DB.settings)DB.settings={refreshInterval:10,theme:'dark'};save();toast('导入成功');document.getElementById('modal-root').innerHTML='';refreshAll();}else{toast('无效数据：缺少 holdings');}}catch(e){toast('解析失败，请检查 JSON 格式');}
+}
 
 // ===== REFRESH =====
 function setRefreshInterval(v){DB.settings.refreshInterval=parseInt(v)||10;save();startAutoRefresh();}
